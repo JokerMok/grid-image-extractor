@@ -11,7 +11,13 @@ import { Badge } from "@/components/ui/badge";
 import { Download, Image as ImageIcon, Scissors, RotateCcw, Move, Crop, BoxSelect, Link as LinkIcon } from "lucide-react";
 import { motion } from "framer-motion";
 
-const GRID_OPTIONS = {
+interface GridOption {
+  rows: number;
+  cols: number;
+  label: string;
+}
+
+const GRID_OPTIONS: Record<string, GridOption> = {
   "4": { rows: 2, cols: 2, label: "4宫格（2×2）" },
   "6": { rows: 2, cols: 3, label: "6宫格（2×3）" },
   "9": { rows: 3, cols: 3, label: "9宫格（3×3）" },
@@ -22,21 +28,39 @@ const GRID_OPTIONS = {
 const MIN_CROP_SIZE = 60;
 const PREVIEW_SIZE = 240;
 
-function clamp(value, min, max) {
+function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function baseName(filename) {
+function baseName(filename: string | undefined): string {
   return (filename || "image").replace(/\.[^.]+$/, "") || "image";
 }
 
-function revokeUrlList(urls) {
+function revokeUrlList(urls: (string | undefined)[]): void {
   urls.forEach((url) => {
     if (url) URL.revokeObjectURL(url);
   });
 }
 
-function createCanvasCrop(image, crop, outputWidth, outputHeight, mimeType = "image/png") {
+interface Crop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+function createCanvasCrop(
+  image: HTMLImageElement,
+  crop: Crop,
+  outputWidth: number,
+  outputHeight: number,
+  mimeType: string = "image/png"
+): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, outputWidth);
   canvas.height = Math.max(1, outputHeight);
@@ -61,7 +85,13 @@ function createCanvasCrop(image, crop, outputWidth, outputHeight, mimeType = "im
   return canvas;
 }
 
-function createCroppedBlob(image, crop, outputWidth, outputHeight, mimeType = "image/png") {
+function createCroppedBlob(
+  image: HTMLImageElement,
+  crop: Crop,
+  outputWidth: number,
+  outputHeight: number,
+  mimeType: string = "image/png"
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     try {
       const canvas = createCanvasCrop(image, crop, outputWidth, outputHeight, mimeType);
@@ -78,22 +108,30 @@ function createCroppedBlob(image, crop, outputWidth, outputHeight, mimeType = "i
   });
 }
 
-function createPreviewDataUrl(image, crop, outputWidth, outputHeight) {
+function createPreviewDataUrl(
+  image: HTMLImageElement,
+  crop: Crop,
+  outputWidth: number,
+  outputHeight: number
+): string {
   const canvas = createCanvasCrop(image, crop, outputWidth, outputHeight);
   return canvas.toDataURL("image/png");
 }
 
-function pointFromEvent(event) {
-  if (event.touches?.length) {
+function pointFromEvent(event: MouseEvent | TouchEvent): Point {
+  if ('touches' in event && event.touches.length > 0) {
     return { x: event.touches[0].clientX, y: event.touches[0].clientY };
   }
-  if (event.changedTouches?.length) {
+  if ('changedTouches' in event && event.changedTouches.length > 0) {
     return { x: event.changedTouches[0].clientX, y: event.changedTouches[0].clientY };
   }
-  return { x: event.clientX, y: event.clientY };
+  if ('clientX' in event) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  return { x: 0, y: 0 };
 }
 
-function getInitialCrop(displayWidth, displayHeight, ratio = 0.86) {
+function getInitialCrop(displayWidth: number, displayHeight: number, ratio: number = 0.86): Crop {
   const width = clamp(displayWidth * ratio, MIN_CROP_SIZE, displayWidth);
   const height = clamp(displayHeight * ratio, MIN_CROP_SIZE, displayHeight);
   return {
@@ -104,7 +142,7 @@ function getInitialCrop(displayWidth, displayHeight, ratio = 0.86) {
   };
 }
 
-function getHandleStyle(position) {
+function getHandleStyle(position: string): string {
   const common = "absolute h-3.5 w-3.5 rounded-full border-2 border-white bg-slate-900 shadow";
   switch (position) {
     case "nw":
@@ -120,18 +158,50 @@ function getHandleStyle(position) {
   }
 }
 
+interface DragState {
+  mode: string;
+  startX: number;
+  startY: number;
+  origin: Crop;
+}
+
+interface ImageInfo {
+  width: number;
+  height: number;
+  name: string;
+}
+
+interface PreviewItem {
+  index: number;
+  row: number;
+  col: number;
+  crop: Crop;
+  previewUrl: string;
+  downloadUrl: string;
+  fileName: string;
+}
+
+interface ZipDownload {
+  url: string;
+  fileName: string;
+}
+
 export default function Home() {
-  const [gridKey, setGridKey] = useState("9");
-  const [imageSrc, setImageSrc] = useState(null);
-  const [imageEl, setImageEl] = useState(null);
-  const [imageInfo, setImageInfo] = useState({ width: 0, height: 0, name: "" });
-  const [cropRect, setCropRect] = useState(null);
-  const [dragState, setDragState] = useState(null);
-  const [isExporting, setIsExporting] = useState(false);
-  const [previewItems, setPreviewItems] = useState([]);
-  const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
-  const [zipDownload, setZipDownload] = useState(null);
-  const previewRef = useRef(null);
+  const [gridKey, setGridKey] = useState<string>("9");
+
+  const handleGridChange = (value: string | null) => {
+    if (value) setGridKey(value);
+  };
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
+  const [imageInfo, setImageInfo] = useState<ImageInfo>({ width: 0, height: 0, name: "" });
+  const [cropRect, setCropRect] = useState<Crop | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [previewItems, setPreviewItems] = useState<PreviewItem[]>([]);
+  const [isGeneratingPreview, setIsGeneratingPreview] = useState<boolean>(false);
+  const [zipDownload, setZipDownload] = useState<ZipDownload | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
 
   const grid = GRID_OPTIONS[gridKey];
   const safeImageWidth = imageInfo.width || 1;
@@ -224,11 +294,11 @@ export default function Home() {
     return result;
   }, [actualCrop, grid]);
 
-  const handleFile = useCallback((file) => {
+  const handleFile = useCallback((file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      const src = reader.result;
+      const src = reader.result as string;
       const img = new window.Image();
       img.onload = () => {
         setImageSrc(src);
@@ -240,11 +310,11 @@ export default function Home() {
     reader.readAsDataURL(file);
   }, []);
 
-  const beginDrag = (mode, event) => {
+  const beginDrag = (mode: string, event: React.MouseEvent | React.TouchEvent) => {
     if (!cropRect || !previewRef.current) return;
     event.preventDefault();
     event.stopPropagation();
-    const point = pointFromEvent(event);
+    const point = pointFromEvent(event as unknown as MouseEvent | TouchEvent);
     setDragState({
       mode,
       startX: point.x,
@@ -254,7 +324,7 @@ export default function Home() {
   };
 
   useEffect(() => {
-    const onMove = (event) => {
+    const onMove = (event: MouseEvent | TouchEvent) => {
       if (!dragState || !previewRef.current) return;
       event.preventDefault();
       const point = pointFromEvent(event);
@@ -336,15 +406,15 @@ export default function Home() {
 
     const onEnd = () => setDragState(null);
 
-    window.addEventListener("mousemove", onMove, { passive: false });
+    window.addEventListener("mousemove", onMove as any, { passive: false });
     window.addEventListener("mouseup", onEnd);
-    window.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchmove", onMove as any, { passive: false });
     window.addEventListener("touchend", onEnd);
 
     return () => {
-      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mousemove", onMove as any);
       window.removeEventListener("mouseup", onEnd);
-      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchmove", onMove as any);
       window.removeEventListener("touchend", onEnd);
     };
   }, [dragState, display]);
@@ -446,7 +516,7 @@ export default function Home() {
 
               <div className="space-y-2">
                 <Label>选择宫格</Label>
-                <Select value={gridKey} onValueChange={setGridKey}>
+                <Select value={gridKey} onValueChange={handleGridChange}>
                   <SelectTrigger className="rounded-xl bg-white">
                     <SelectValue />
                   </SelectTrigger>
