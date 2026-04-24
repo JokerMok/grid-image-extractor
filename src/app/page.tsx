@@ -42,6 +42,12 @@ const PREVIEW_SIZE = 240;
 const MIN_CELL_SIZE = 24;
 const MAX_DETECTION_SIDE = 420;
 const DEFAULT_CELL_ADJUSTMENT = { offsetX: 0, offsetY: 0, widthAdjust: 0, heightAdjust: 0 };
+const EXPORT_OPTIONS = [
+  { value: "1", label: "原尺寸（1x）", multiplier: 1 },
+  { value: "2", label: "高清放大（2x）", multiplier: 2 },
+  { value: "3", label: "超清放大（3x）", multiplier: 3 },
+  { value: "4", label: "超清放大（4x）", multiplier: 4 },
+] as const;
 
 interface CropRect {
   x: number;
@@ -96,6 +102,8 @@ interface ZipDownload {
   url: string;
   fileName: string;
 }
+
+type ExportOption = (typeof EXPORT_OPTIONS)[number];
 
 interface DetectionResult {
   gridKey: string;
@@ -153,6 +161,8 @@ function createCanvasCrop(
     throw new Error("Canvas context unavailable");
   }
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(
     image,
     crop.x,
@@ -515,6 +525,7 @@ function applyCellAdjustment(baseCrop: CropRect, adjustment: CellAdjustment, ima
 
 export default function Home() {
   const [gridKey, setGridKey] = useState<string>("9");
+  const [exportScale, setExportScale] = useState<string>("2");
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageEl, setImageEl] = useState<HTMLImageElement | null>(null);
   const [imageInfo, setImageInfo] = useState<ImageInfo>({ width: 0, height: 0, name: "" });
@@ -533,6 +544,8 @@ export default function Home() {
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   const grid = GRID_OPTIONS[gridKey];
+  const selectedExportOption: ExportOption =
+    EXPORT_OPTIONS.find((option) => option.value === exportScale) ?? EXPORT_OPTIONS[1];
   const safeImageWidth = imageInfo.width || 1;
   const safeImageHeight = imageInfo.height || 1;
 
@@ -762,15 +775,15 @@ export default function Home() {
           const blob = await createCroppedBlob(
             imageEl,
             cell.crop,
-            Math.round(cell.crop.width),
-            Math.round(cell.crop.height)
+            Math.round(cell.crop.width * selectedExportOption.multiplier),
+            Math.round(cell.crop.height * selectedExportOption.multiplier)
           );
 
           return {
             ...cell,
             previewUrl: createPreviewDataUrl(imageEl, cell.crop, PREVIEW_SIZE, PREVIEW_SIZE),
             downloadUrl: URL.createObjectURL(blob),
-            fileName: `${baseName(imageInfo.name)}_${grid.rows}x${grid.cols}_${String(cell.index).padStart(2, "0")}.png`,
+            fileName: `${baseName(imageInfo.name)}_${grid.rows}x${grid.cols}_${String(cell.index).padStart(2, "0")}_${selectedExportOption.multiplier}x.png`,
           };
         })
       );
@@ -800,11 +813,11 @@ export default function Home() {
         const blob = await createCroppedBlob(
           imageEl,
           cell.crop,
-          Math.round(cell.crop.width),
-          Math.round(cell.crop.height)
+          Math.round(cell.crop.width * selectedExportOption.multiplier),
+          Math.round(cell.crop.height * selectedExportOption.multiplier)
         );
         zip.file(
-          `${baseName(imageInfo.name)}_${grid.rows}x${grid.cols}_${String(cell.index).padStart(2, "0")}.png`,
+          `${baseName(imageInfo.name)}_${grid.rows}x${grid.cols}_${String(cell.index).padStart(2, "0")}_${selectedExportOption.multiplier}x.png`,
           blob
         );
       }
@@ -813,7 +826,7 @@ export default function Home() {
       if (zipDownload?.url) URL.revokeObjectURL(zipDownload.url);
       setZipDownload({
         url: URL.createObjectURL(zipBlob),
-        fileName: `${baseName(imageInfo.name)}_${grid.rows}x${grid.cols}_slices.zip`,
+        fileName: `${baseName(imageInfo.name)}_${grid.rows}x${grid.cols}_${selectedExportOption.multiplier}x_slices.zip`,
       });
     } finally {
       setIsExporting(false);
@@ -838,6 +851,11 @@ export default function Home() {
   const selectedAdjustment = selectedCell
     ? cellAdjustments[selectedCell.id] ?? DEFAULT_CELL_ADJUSTMENT
     : DEFAULT_CELL_ADJUSTMENT;
+  const exportDescription = selectedCell
+    ? `${Math.round(selectedCell.crop.width * selectedExportOption.multiplier)} × ${Math.round(
+        selectedCell.crop.height * selectedExportOption.multiplier
+      )}`
+    : "等待选择单格";
   const currentSignature = useMemo(
     () =>
       cells
@@ -902,6 +920,32 @@ export default function Home() {
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <Label>导出清晰度</Label>
+                <Select
+                  value={exportScale}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    invalidateOutputs();
+                    setExportScale(value);
+                  }}
+                >
+                  <SelectTrigger className="rounded-2xl bg-white">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {EXPORT_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="text-xs text-slate-500">
+                  使用无损 PNG 导出，放大时采用高质量重采样，输出更大的单格图片
+                </div>
+              </div>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-3xl bg-slate-50 p-4">
                   <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-700">
@@ -920,6 +964,16 @@ export default function Home() {
                     {guideBounds ? `${Math.round(guideBounds.width)} × ${Math.round(guideBounds.height)}` : "等待识别"}
                   </div>
                   <div className="mt-1 text-xs text-slate-500">支持拖动每条分割线和外边界</div>
+                </div>
+              </div>
+
+              <div className="rounded-3xl bg-slate-50 p-4">
+                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-slate-700">
+                  <Sparkles className="h-4 w-4" /> 当前导出单格尺寸
+                </div>
+                <div className="text-lg font-semibold text-slate-900">{exportDescription}</div>
+                <div className="mt-1 text-xs text-slate-500">
+                  以当前选中单格为例，下载单图和 ZIP 都会按这个尺寸导出
                 </div>
               </div>
 
